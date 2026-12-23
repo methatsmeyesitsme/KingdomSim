@@ -1,1 +1,268 @@
-<PLACEHOLDER>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Kingdom Sim: The River Camp</title>
+<meta name="claude:search" content="A 3D medieval kingdom simulation. Walk a riverside camp as its ruler, talk to twelve settlers, and write royal orders, and hear reports from a council of ministers, set taxes and trade, deal with neighboring realms, raise soldiers and research, through changing seasons as families grow. A settlement-building game.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;--paper:#eadfc2;--ink:#2b2118;--wax:#8c2f24;--bar:#26352c;--light:#f3ecd8;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--paper:#cfc19c;--bar:#16201a;color-scheme:dark}}
+:root[data-theme=dark]{--paper:#cfc19c;--bar:#16201a}
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:var(--bar);font:16px Georgia,serif;color:var(--light)}
+canvas{cursor:none}body:has(.sheet:not([hidden])) canvas{cursor:auto}
+canvas{display:block;position:fixed;top:0;left:0;touch-action:none}
+button,input,select,textarea{font:inherit}
+button{background:var(--wax);color:#fff;border:0;border-radius:3px;padding:8px 12px}
+#top{position:fixed;top:0;left:0;right:0;padding:calc(6px + env(safe-area-inset-top,0px)) 8px 6px;background:var(--bar);display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:14px}
+#top span{flex:1;min-width:200px}#top button{padding:4px 9px}
+#pad{position:fixed;left:10px;bottom:env(safe-area-inset-bottom,0);padding-bottom:10px;display:grid;grid-template:repeat(2,48px)/repeat(3,48px);gap:4px}
+#pad button{user-select:none;touch-action:none;padding:0}
+#act{position:fixed;right:10px;bottom:env(safe-area-inset-bottom,0);margin-bottom:10px}
+.sheet{position:fixed;inset:8% 4%;max-width:640px;margin:auto;background:var(--paper);color:var(--ink);padding:18px;overflow:auto;border-radius:4px;box-shadow:0 0 0 100vmax #0008}
+.sheet[hidden],#act[hidden]{display:none}
+textarea,input,select{width:100%;background:transparent;color:var(--ink);border:1px solid var(--ink);padding:8px;margin:6px 0}
+textarea{height:130px}article{border-top:1px solid #0004;padding:8px 0}h2{margin:0 0 8px}
+</style></head><body>
+<div id="top"><span id="stat"></span><button data-s="0">Pause</button><button data-s="1">1×</button><button data-s="5">5×</button><button id="skip">Skip 7 days</button><button id="wbtn">Write order</button><button id="open">Archive</button><button id="cbtn">Council</button><button id="ebtn">Economy</button><button id="rbtn">Realms</button><button id="abtn">Army</button><button id="sbtn">Research</button></div>
+<div id="pad"><i></i><button data-k="w">▲</button><i></i><button data-k="a">◀</button><button data-k="s">▼</button><button data-k="d">▶</button></div>
+<div id="x" style="position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none;font:28px/1 monospace;color:#fff;text-shadow:0 0 3px #000">+</div>
+<button id="act" hidden></button>
+<div class="sheet" id="sheet"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/objects/Water.js"></script>
+<script>
+const $=q=>document.querySelector(q),esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';'),pick=a=>a[Math.random()*a.length|0],KEY='kingdom1';
+const COST={fire:{wood:5,work:3,re:/fire/},hut:{wood:20,work:12,re:/hut|house|home|shelter/},farm:{wood:5,work:10,re:/farm|field|crop/},well:{stone:10,work:8,re:/\bwell\b/},warehouse:{wood:40,stone:10,work:30,re:/warehouse|storehouse|storage/},hall:{wood:80,stone:40,work:60,re:/hall|palace/}};
+const newNPC=(n,i)=>({n,age:18+Math.random()*32|0,skill:['farming','building','gathering'][i%3],trait:pick(['cheerful','stubborn','careful','ambitious','quiet','blunt']),mood:70,x:Math.random()*14-7,z:Math.random()*14-7,tx:0,tz:0});
+let S,speed=1,saved;
+try{saved=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+const fresh=()=>({name:'',sex:'',day:1.15,food:60,wood:30,stone:10,water:0,built:[],orders:[],log:[],npcs:'Alda Bram Cecily Doran Edith Falk Gwen Hale Isolde Joren Kit Mabel'.split(' ').map(newNPC)});
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function count(t){return S.built.filter(b=>b.t==t).length}
+
+// 3D
+const R=new THREE.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;R.setSize(innerWidth,innerHeight);document.body.prepend(R.domElement);
+const W=new THREE.Scene(),C=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,.1,300),sun=new THREE.DirectionalLight(0xfff2d0,.8),amb=new THREE.HemisphereLight(0xcfe3ff,0x556b3a,.7);
+W.background=new THREE.Color(0x9cc3d5);W.fog=new THREE.Fog(0x9cc3d5,40,130);sun.position.set(20,40,10);W.add(sun,amb);
+const mat=c=>new THREE.MeshLambertMaterial({color:c});
+function mesh(g,c,x,y,z,p=W){const m=new THREE.Mesh(g,c.isMaterial?c:mat(c));m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;p.add(m);return m}
+const box=(w,h,d,c,x,y,z,p)=>mesh(new THREE.BoxGeometry(w,h,d),c,x,y,z,p),cone=(r,h,c,x,y,z,p,s=7)=>mesh(new THREE.ConeGeometry(r,h,s),c,x,y,z,p);
+const SEASONS=['Spring','Summer','Autumn','Winter'],season=()=>((S.day-1)/7|0)%4;
+const LOOK=[[0x78a84c,0x4f8a43,0x6fae3f],[0x6f963f,0x2f6b36,0xc9bd45],[0x9a8a45,0xc0702c,0xd9a636],[0xdfe6ea,0x8fa9a0,0x8a7a66]];
+const turf=new THREE.MeshLambertMaterial({color:LOOK[0][0],vertexColors:true}),leaf=mat(LOOK[0][1]),crop=mat(LOOK[0][2]),glow=new THREE.MeshLambertMaterial({color:0x4a3a28,emissive:0});
+const pg=new THREE.PlaneGeometry(320,320,90,90),shade=[];for(let i=0;i<pg.attributes.position.count;i++){const v=.86+Math.random()*.2;shade.push(v,v,v)}pg.setAttribute('color',new THREE.Float32BufferAttribute(shade,3));
+const land=new THREE.Mesh(pg,turf);land.rotation.x=-Math.PI/2;land.receiveShadow=true;W.add(land);
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function tex(n,draw){const c=document.createElement('canvas');c.width=c.height=n;draw(c.getContext('2d'),n);const t=new THREE.CanvasTexture(c);t.anisotropy=8;return t}
+const speck=(base,r)=>tex(256,(g,n)=>{g.fillStyle=base;g.fillRect(0,0,n,n);for(let i=0;i<9000;i++){const v=rnd(130,255)|0;g.fillStyle=`rgba(${v},${v},${v},.35)`;g.fillRect(rnd(0,n),rnd(0,n),2,r)}});
+turf.map=speck('#ccc',5);turf.map.wrapS=turf.map.wrapT=THREE.RepeatWrapping;turf.map.repeat.set(90,90);
+const nm=tex(256,(g,n)=>{const d=g.createImageData(n,n),k=Math.PI*2/n;for(let y=0;y<n;y++)for(let x=0;x<n;x++){const i=(y*n+x)*4;d.data[i]=128+30*Math.sin(k*(3*x+2*y))+20*Math.sin(k*(11*x-7*y));d.data[i+1]=128+30*Math.sin(k*(5*y-x))+20*Math.sin(k*(13*y+9*x));d.data[i+2]=255;d.data[i+3]=255}g.putImageData(d,0,0)});nm.wrapS=nm.wrapT=THREE.RepeatWrapping;
+box(12,.04,320,0x9a8a66,-22,.02,0);const ripples=[];let water;
+if(THREE.Water){water=new THREE.Water(new THREE.PlaneGeometry(10,320),{textureWidth:512,textureHeight:512,waterNormals:nm,sunDirection:new THREE.Vector3(.5,.7,.3).normalize(),sunColor:0xffffff,waterColor:0x1d4650,distortionScale:1.2,fog:true});water.rotation.x=-Math.PI/2;water.position.set(-22,.07,0);W.add(water)}else box(10,.06,320,0x2f6f8f,-22,.05,0);
+const leafT=tex(256,(g,n)=>{for(let i=0;i<420;i++){const a=rnd(0,6.3),r=Math.sqrt(Math.random())*n*.46,v=rnd(150,255)|0;g.fillStyle=`rgb(${v},${v},${v})`;g.beginPath();g.ellipse(n/2+Math.cos(a)*r,n/2+Math.sin(a)*r,11,4,rnd(0,3.2),0,7);g.fill()}});
+Object.assign(leaf,{map:leafT,alphaTest:.5,side:THREE.DoubleSide});
+const bark=new THREE.MeshLambertMaterial({color:0x5c4632,map:speck('#999',22)}),spots=[];
+for(let i=0;i<110;i++){const a=i*2.4,r=i<14?rnd(17,27):rnd(29,80),x=Math.cos(a)*r,z=Math.sin(a)*r;if(x>-30&&x<-14)continue;spots.push([x,z,rnd(.8,1.4)])}
+for(let z=-75;z<75;z+=6)spots.push([rnd(-36,-30),z,rnd(.8,1.2)]);
+const cards=new THREE.InstancedMesh(new THREE.PlaneGeometry(1.3,1.3),leaf,spots.length*230),o=new THREE.Object3D(),tint=new THREE.Color();let n=0;
+for(const[x,z,k]of spots){mesh(new THREE.CylinderGeometry(.2*k,.45*k,3.6*k,9),bark,x,1.8*k,z);for(let i=0;i<4;i++){const b=mesh(new THREE.CylinderGeometry(.05*k,.14*k,2.6*k,6),bark,x+Math.cos(i*1.6)*.7*k,3.9*k,z+Math.sin(i*1.6)*.7*k);b.rotation.set(Math.sin(i*1.6)*.6,0,-Math.cos(i*1.6)*.6)}
+for(let i=0;i<230;i++){const a=rnd(0,6.3),v=rnd(-1,1),q=Math.cbrt(Math.random())*Math.sqrt(1-v*v*.7);o.position.set(x+Math.cos(a)*q*3*k,(5.2+v*2.1)*k,z+Math.sin(a)*q*3*k);o.rotation.set(rnd(-1.2,1.2),rnd(0,6.3),rnd(-1,1));o.scale.setScalar(k*rnd(.7,1.1));o.updateMatrix();cards.setColorAt(n,tint.setHSL(rnd(.17,.36),rnd(0,.5),rnd(.62,1)));cards.setMatrixAt(n++,o.matrix)}}
+cards.castShadow=true;cards.customDepthMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking,map:leafT,alphaTest:.5});cards.frustumCulled=false;W.add(cards);
+for(const[r,h,c]of[[140,14,0x6f8fa6],[175,30,0x93adc4]]){const m=new THREE.CylinderGeometry(r,r,h,160,1,true),q=m.attributes.position;for(let i=0;i<q.count;i++)if(q.getY(i)>0){const a=Math.atan2(q.getZ(i),q.getX(i));q.setY(i,h/2*(.3+.4*Math.sin(a*5+r)+.25*Math.sin(a*13)+.1*Math.sin(a*37)))}const hill=new THREE.Mesh(m,new THREE.MeshBasicMaterial({color:c,side:THREE.BackSide,fog:false}));hill.position.y=h/2-2;W.add(hill)}
+const sp=[];for(let i=0;i<900;i++)sp.push(Math.random()*60-30,Math.random()*18,Math.random()*60-30);const sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.Float32BufferAttribute(sp,3));const snow=new THREE.Points(sg,new THREE.PointsMaterial({color:0xffffff,size:.12}));W.add(snow);
+const fire=new THREE.PointLight(0xff8a30,1,22);fire.position.set(0,1.5,0);W.add(fire,sun.target);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-30,right:30,top:30,bottom:-30,far:120});
+const dayC=new THREE.Color(0x9fcbe3),duskC=new THREE.Color(0xe59a6a),nightC=new THREE.Color(0x18223d);
+function ambience(t){const s=season(),h=S.day%1,light=Math.max(0,Math.min(1,Math.sin((h+.05)/.77*Math.PI)*2));
+turf.color.setHex(LOOK[s][0]);leaf.color.setHex(LOOK[s][1]);crop.color.setHex(LOOK[s][2]);
+if(light<.5)W.background.copy(nightC).lerp(duskC,light*2);else W.background.copy(duskC).lerp(dayC,light*2-1);W.fog.color.copy(W.background);
+sun.intensity=.08+light*.85;amb.intensity=.45+light*.55;glow.emissive.setHex(light<.4?0xffb040:0);fire.intensity=(count('fire')?1.6-light:0)*(1+Math.sin(t*.02)*.15);
+const p=me.position;sun.position.set(p.x+25,35,p.z+15);sun.target.position.copy(p);
+snow.visible=s==3;snow.position.set(p.x,-(t*.002%3),p.z);ripples.forEach(r=>{r.position.z+=.03;if(r.position.z>70)r.position.z=-70})}
+const ball=(r,c,x,y,z,p,sx=1,sy=1,sz=1)=>{const m=mesh(new THREE.SphereGeometry(r,14,10),c,x,y,z,p);m.scale.set(sx,sy,sz);return m},tube=(a,b,h,c,x,y,z,p)=>mesh(new THREE.CylinderGeometry(a,b,h,10),c,x,y,z,p);
+function person(c){const g=new THREE.Group(),skin=pick([0xf1c7a5,0xd9a57e,0xa9744f,0x7a4e32]),hair=pick([0x2b1d12,0x6b4320,0xb88a3c,0x55504a]),pants=pick([0x4a3b2c,0x39424a,0x5b5140]);
+const limb=(x,y,r,col,len,end)=>{const u=new THREE.Group(),low=new THREE.Group();u.position.set(x,y,0);g.add(u);tube(r,r*.8,len,col,0,-len/2,0,u);low.position.y=-len;u.add(low);ball(r*.8,col,0,0,0,low);tube(r*.8,r*.55,len,col,0,-len/2,0,low);end(low,-len);u.userData.low=low;return u};
+const foot=(q,y)=>ball(.09,0x2e2218,0,y,.06,q,1,.7,1.7),hand=(q,y)=>ball(.065,skin,0,y-.03,0,q,.8,1.2,.6);
+tube(.25,.19,.66,c,0,1.2,0,g).scale.z=.65;ball(.25,c,0,1.5,0,g,1,.5,.65);tube(.2,.27,.3,c,0,.82,0,g).scale.z=.7;tube(.205,.205,.06,0x3a2a1c,0,.94,0,g).scale.z=.7;
+tube(.065,.07,.12,skin,0,1.65,0,g);ball(.17,skin,0,1.84,0,g,.9,1.12,.95);ball(.185,hair,0,1.89,-.035,g,.95,1,1);ball(.03,skin,0,1.82,.165,g,.8,1.2,1);
+for(const x of[-.06,.06]){ball(.02,0x241a14,x,1.87,.152,g);ball(.035,skin,x*2.6,1.84,0,g,.5,1,.8)}box(.07,.012,.01,0x8a4a42,0,1.76,.158,g);
+g.userData={limbs:[limb(-.11,.82,.105,pants,.39,foot),limb(.11,.82,.105,pants,.39,foot),limb(.31,1.46,.075,c,.31,hand),limb(-.31,1.46,.075,c,.31,hand)],x:0,z:0};g.scale.setScalar(.93+Math.random()*.12);W.add(g);return g}
+function walk(g,t){const u=g.userData,dx=g.position.x-u.x,dz=g.position.z-u.z,moving=Math.hypot(dx,dz)>.004;if(moving)g.rotation.y=Math.atan2(dx,dz);u.limbs.forEach((l,i)=>{const w=Math.sin(t*.007+(i%3?3.14:0));l.rotation.x=moving?w*(i<2?.55:.4):0;l.userData.low.rotation.x=i<2?(moving?Math.max(0,Math.cos(t*.007+(i%3?3.14:0)))*.9:0):-.2;l.rotation.z=i<2?0:(i==2?.08:-.08)});u.x=g.position.x;u.z=g.position.z}
+let me,folk=[],shown=0,kidM=[],zoom=7.5;
+addEventListener('wheel',e=>{if(e.target==R.domElement)zoom=Math.max(4,Math.min(18,zoom+e.deltaY*.01))});
+const sky=new THREE.Mesh(new THREE.SphereGeometry(200,24,12),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,uniforms:{low:{value:new THREE.Color()},high:{value:new THREE.Color()}},vertexShader:'varying float h;void main(){h=normalize(position).y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'uniform vec3 low,high;varying float h;void main(){gl_FragColor=vec4(mix(low,high,clamp(h*2.5,0.,1.)),1.);}'}));W.add(sky);
+const dummy=new THREE.Object3D(),grass=mat(0x78a84c),petals=mat(0xf4d35e);
+function scatter(geo,m,n,y){const q=new THREE.InstancedMesh(geo,m,n);for(let i=0;i<n;i++){let x=Math.random()*70-30,z=Math.random()*70-35;if(x<-16||Math.hypot(x,z)<4)x+=46;dummy.position.set(x,y,z);dummy.rotation.y=Math.random()*6;dummy.scale.setScalar(.5+Math.random());dummy.updateMatrix();q.setMatrixAt(i,dummy.matrix);q.setColorAt(i,new THREE.Color().setHSL(rnd(.15,.34),.35,rnd(.6,1)))}q.receiveShadow=true;W.add(q);return q}
+const bladeT=tex(128,(g,n)=>{for(let i=0;i<38;i++){const x=rnd(8,n-8),v=rnd(150,255)|0;g.fillStyle=`rgb(${v},${v},${v})`;g.beginPath();g.moveTo(x-3,n);g.lineTo(x+rnd(-18,18),rnd(5,n*.7));g.lineTo(x+3,n);g.fill()}});
+const blade=new THREE.PlaneGeometry(.7,.45);for(let i=0;i<4;i++)blade.attributes.normal.setXYZ(i,0,1,0);
+const wind={value:0};Object.assign(grass,{map:bladeT,alphaTest:.45,side:THREE.DoubleSide});grass.onBeforeCompile=h=>{h.uniforms.wind=wind;h.vertexShader='uniform float wind;\n'+h.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ntransformed.x+=sin(wind+instanceMatrix[3].x+instanceMatrix[3].z)*.07*uv.y;')};
+scatter(blade,grass,32000,.2);
+function patch(geo,m,count,place){const q=new THREE.InstancedMesh(geo,m,count);for(let i=0;i<count;i++){place(i);dummy.updateMatrix();q.setMatrixAt(i,dummy.matrix);q.setColorAt(i,new THREE.Color().setHSL(rnd(.17,.34),.3,rnd(.65,1)))}q.castShadow=q.receiveShadow=true;q.frustumCulled=false;W.add(q)}
+patch(blade,grass,2500,i=>{dummy.position.set(i%2?rnd(-16.8,-15.8):rnd(-28.2,-27.2),.4,rnd(-70,70));dummy.rotation.set(0,rnd(0,6),0);dummy.scale.set(.8,rnd(1.6,2.8),.8)});
+const shrubs=[];for(let i=0;i<60;i++){const a=rnd(0,6.3),r=rnd(19,32);let x=Math.cos(a)*r;if(x<-14)x=-x;shrubs.push([x,Math.sin(a)*r])}
+patch(new THREE.PlaneGeometry(.6,.6),leaf,3600,i=>{const[x,z]=shrubs[i%60];dummy.position.set(x+rnd(-.8,.8),rnd(.15,1),z+rnd(-.8,.8));dummy.rotation.set(rnd(-1,1),rnd(0,6),rnd(-1,1));dummy.scale.setScalar(rnd(.6,1.2))});const flowers=scatter(new THREE.DodecahedronGeometry(.07),petals,500,.25);
+const smoke=[];
+const clouds=[],white=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.75,fog:false});for(let i=0;i<9;i++){const c=new THREE.Group();for(let j=0;j<5;j++){const m=new THREE.Mesh(new THREE.SphereGeometry(3+Math.random()*3,8,6),white);m.position.set(j*4-8,Math.random()*2,Math.random()*4);m.scale.y=.45;c.add(m)}c.position.set(Math.random()*200-100,32+Math.random()*12,Math.random()*200-100);W.add(c);clouds.push(c)}
+function scenery(t){wind.value=t*.0015;if(water)water.material.uniforms.time.value=t*.0004;const s=season();grass.color.setHex(LOOK[s][0]).multiplyScalar(.85);flowers.visible=s<2;sky.position.copy(me.position);sky.material.uniforms.low.value.copy(W.background);sky.material.uniforms.high.value.copy(W.background).multiply(new THREE.Color(.55,.7,.95));white.color.copy(W.background).lerp(new THREE.Color(0xffffff),.6);
+smoke.forEach((m,i)=>{const k=(t*.00025+i/10)%1;m.position.set(k*k*2,1+k*5,Math.sin(i+k*5)*.3);m.scale.setScalar(.5+k*2);m.material.opacity=.3*(1-k)});clouds.forEach(c=>{c.position.x+=.01;if(c.position.x>110)c.position.x=-110})}
+function live(p,i,g,dt,t,open){const h=S.day%1,ph=S.day<(S.rush||0)?'work':h<.3?'work':h<.38?'meal':h<.6?'work':h<.72?'chat':'sleep',j=p.job||'foraging',key=ph+j+S.built.length;let fx=0,fz=0;
+if(p.key!=key){p.key=key;p.wait=0;const a=i*.524;
+if(ph=='meal'){const r=2+(i*7%5)*.5;p.tx=Math.cos(a)*r;p.tz=Math.sin(a)*r}else if(ph=='chat'){const q=i<6?[[3,5],[-7,1],[6,-7]][i>>1]:[Math.sin(i*12.9)*11,Math.cos(i*7.3)*11];p.tx=q[0]+(i<6?(i%2?.6:-.6):0);p.tz=q[1]}else if(ph=='sleep'){const hs=S.built.filter(b=>b.t=='hut'),q=hs[i/4|0];p.tx=q?q.x+(i%4)*.7-1:Math.cos(i*.524)*4;p.tz=q?q.z+2.6:Math.sin(i*.524)*4}
+else{let q;if(j.startsWith('building')){const n=S.built.length,an=n*1.9,r=13+n*.7;q=[Math.max(-12,Math.cos(an)*r),Math.sin(an)*r]}else q=j.endsWith('wood')?[20,-20]:j.endsWith('stone')?[24,16]:[14,12];const r=1.5+(i*37%50)/8;p.tx=q[0]+Math.cos(i*2.4)*r;p.tz=q[1]+Math.sin(i*2.4)*r}}
+const dx=p.tx-p.x,dz=p.tz-p.z,l=Math.hypot(dx,dz),there=l<.15;
+const hail=ph!='sleep'&&Math.hypot(p.x-me.position.x,p.z-me.position.z)<2.5;if(!there&&!hail&&speed&&!open){const m=Math.min(l,dt*1.5*speed);p.x+=dx/l*m;p.z+=dz/l*m;collide(p,true)}
+g.rotation.order='YXZ';g.rotation.x=0;g.position.set(p.x,0,p.z);walk(g,t);const u=g.userData.limbs;if(hail){g.rotation.y=Math.atan2(me.position.x-p.x,me.position.z-p.z);return}if(!there)return;
+if(ph=='work'){g.rotation.y=i*2.1;if(j.startsWith('building'))u[2].rotation.x=-.8+Math.sin(t*.005+i)*.4;else{const bend=Math.max(0,Math.sin(t*.0012+i*2));g.rotation.x=bend*.6;u[2].rotation.x=u[3].rotation.x=-bend*.9}if(speed&&!open&&(p.wait+=dt*speed)>9+i%5){p.wait=0;p.tx+=Math.random()*3-1.5;p.tz+=Math.random()*3-1.5}}
+else if(ph=='meal'){g.rotation.y=Math.atan2(-p.x,-p.z);g.position.y=-.4;u[0].rotation.x=u[1].rotation.x=-1.5;u[0].userData.low.rotation.x=u[1].userData.low.rotation.x=1.5;u[2].rotation.x=-.3;u[2].userData.low.rotation.x=-.9-Math.max(0,Math.sin(t*.0015+i))*.6}
+else if(ph=='chat'){if(i<6){g.rotation.y=i%2?-1.57:1.57;if(((t/3000|0)+i)%2)u[3].userData.low.rotation.x=-.7+Math.sin(t*.003)*.15}else{g.rotation.y=i*2.3;if(i%2){g.position.y=-.65;u[0].rotation.x=u[1].rotation.x=-1.5}}}
+else{g.rotation.y=0;g.rotation.x=-1.571;g.position.y=.3}}
+function addBuilding(b){const g=new THREE.Group();g.position.set(b.x,0,b.z);W.add(g);
+if(b.shape){const q=b.shape,wood=0x7a5433;if(q=='pile'){if(b.res=='wood')for(let i=0;i<9;i++){const l=tube(.13,.13,1.3,wood,(i%4)*.28-.42+(i/4|0)*.14,.14+(i/4|0)*.24,0,g);l.rotation.x=Math.PI/2}else for(let i=0;i<14;i++)ball(.22,b.res=='mud'?0x5a3f28:b.res=='food'?0xb0793a:0x808078,Math.cos(i*2.4)*i*.05,.12+(14-i)*.025,Math.sin(i*2.4)*i*.05,g,1,.7,1)}
+else if(q=='fence'||q=='wall')for(let i=-4;i<=4;i++)box(q=='wall'?.6:.12,q=='wall'?1.3:.9,q=='wall'?.5:.12,q=='wall'?0x8a7a66:wood,i*.55,.55,0,g),q=='fence'&&box(.55,.08,.06,wood,i*.55,.7,0,g);
+else if(q=='tower'){for(const x of[-.7,.7])for(const z of[-.7,.7])box(.18,4,.18,wood,x,2,z,g);box(2,.2,2,wood,0,4,0,g);cone(1.7,1.1,0x9a6b35,0,5.3,0,g,4)}
+else if(q=='table'){box(2,.12,1,wood,0,.9,0,g);for(const x of[-.85,.85])box(.14,.9,.8,wood,x,.45,0,g)}
+else if(q=='statue'){box(1,.8,1,0x808078,0,.4,0,g);tube(.2,.35,1.3,0x9a9a92,0,1.45,0,g);ball(.25,0x9a9a92,0,2.35,0,g)}
+else if(q=='garden'){box(3,.15,3,0x5a3f28,0,.08,0,g);for(let i=0;i<30;i++)ball(.12,i%3?0x4f8a43:0xf4d35e,(i%6)*.5-1.25,.3,(i/6|0)*.55-1.1,g)}
+else{box(2.4,1.5,2.4,0x8a6a48,0,.75,0,g);cone(2.1,1.2,0x9a6b35,0,2.1,0,g,4).rotation.y=Math.PI/4}return}
+if(b.t=='fire'){for(let i=0;i<9;i++)ball(.2,0x777772,Math.cos(i*.7)*.7,.08,Math.sin(i*.7)*.7,g);mesh(new THREE.ConeGeometry(.4,1,9),new THREE.MeshBasicMaterial({color:0xffa22a}),0,.5,0,g)}
+else if(b.t=='farm'){box(6,.2,5,0x6e4f2c,0,.1,0,g);for(let i=-2;i<=2;i++)for(let j=-6;j<=6;j++)cone(.18,.7,crop,j*.4,.5,i,g,5);for(const z of[-2.8,2.8]){box(6.6,.1,.1,0x6b4a2f,0,.65,z,g);for(let x=-3;x<=3;x+=1.5)box(.15,.9,.15,0x6b4a2f,x,.45,z,g)}}
+else if(b.t=='well'){mesh(new THREE.CylinderGeometry(1,1,1,10),0x888888,0,.5,0,g);cone(1.3,.8,0x8c2f24,0,2.2,0,g,4)}
+else{const k=b.t=='hall'?2.4:b.t=='warehouse'?1.6:1,h=new THREE.Group();h.scale.setScalar(k);g.add(h);box(3.2,.3,3.2,0x808078,0,.15,0,h);box(3,1.8,3,0xe3d3b0,0,1.2,0,h);
+for(const x of[-1.5,0,1.5])for(const z of[-1.5,1.5])if(x||z<0)box(.16,1.8,.16,0x5a3d26,x,1.2,z,h);box(3.1,.16,3.1,0x5a3d26,0,2.1,0,h);
+const roof=mesh(new THREE.CylinderGeometry(2,2,3.6,3,1,false,Math.PI/2),b.t=='hall'?0x8c2f24:0x9a6b35,0,2.8,0,h);roof.rotation.z=Math.PI/2;roof.scale.x=.7;
+box(.7,1.2,.1,0x4d341f,0,.9,1.52,h);for(const x of[-.95,.95])box(.5,.5,.1,glow,x,1.4,1.52,h);box(.4,1.4,.4,0x777772,.9,3.4,-.7,h)}}
+
+// Orders
+function parse(text){const t=text.toLowerCase(),o={text,by:S.name,day:S.day,done:0,state:'Received'};
+if(/\b(don't|do not|stop|cancel|demolish|destroy)\b/.test(t))return{...o,state:'Returned',note:'I can only start work, my liege. Cancel orders in this archive.'};
+const hits=Object.keys(COST).filter(k=>COST[k].re&&COST[k].re.test(t)),res=[['wood',/wood|timber|log|tree/],['stone',/stone|rock/],['food',/food|hunt|fish|forage|berr/]].filter(r=>r[1].test(t)).map(r=>r[0]),words={one:1,two:2,three:3,four:4,five:5,ten:10,twenty:20},w=Object.keys(words).find(w=>RegExp('\\b'+w+'\\b').test(t)),n=+(t.match(/\d+/)||[])[0]||words[w]||0;
+if(/gather|collect|cut|chop|quarry|mine|hunt|forage|fish|get|bring|find|fetch/.test(t)&&!/build|construct|raise|make|start|light|plant/.test(t)&&res.length==1)return{...o,type:'get',res:res[0],need:n||30};
+if(hits.length==1){const k=hits[0],q=Math.min(n||1,10);return{...o,type:k,qty:q,need:COST[k].work*q}}
+if(/gather|collect|cut|chop|quarry|mine|hunt|forage|fish/.test(t)&&res.length==1)return{...o,type:'get',res:res[0],need:n||30};
+return{...o,state:'Returned',note:'Please give one task per order: build a campfire, huts, farms, a well, a warehouse or a hall, or gather wood, stone or food. Anything else is beyond this camp for now.'}}
+const price=()=>Math.max(1,Math.min(6,Math.round(80/(S.food+20))));
+function remember(p,m){p.mem=[`Day ${S.day|0}: ${m}`,...(p.mem||[])].slice(0,5)}
+function newDay(){S.coin??=100;S.tax??=20;const c=price(),L={wages:0,tax:0,food:0};
+S.npcs.forEach(p=>{p.purse=p.purse||0;
+if(S.coin>=2){const t=2*S.tax/100;S.coin+=t-2;p.purse+=2-t;L.wages+=2;L.tax+=t}else{p.mood-=5;remember(p,'My wages went unpaid.')}
+if(S.food<=0)remember(p,'I went hungry.');else if(p.purse>=c){p.purse-=c;S.coin+=c;L.food+=c}else{p.mood-=2;remember(p,'I could not afford food and lived on scraps.')}
+p.mood=Math.max(0,Math.min(100,p.mood-(S.tax-20)/8));if(S.tax>35)remember(p,'The taxes are heavy.');
+if(p.job&&p.job!='foraging')p.xp=(p.xp||0)+1});
+const a=Math.random()*12|0,b=(a+1+(Math.random()*11|0))%12,x=S.npcs[a],y=S.npcs[b],kind=Math.random()<.75;
+[[x,y],[y,x]].forEach(([p,q])=>{p.bond=p.bond||{};p.bond[q.n]=(p.bond[q.n]||0)+(kind?1:-1);p.mood=Math.max(0,Math.min(100,p.mood+(kind?2:-2)));remember(p,(kind?'Shared a good talk with ':'Quarrelled with ')+q.n+'.')});S.ledger=L;family();world()}
+function family(){S.kids=S.kids||[];const free=S.npcs.filter(p=>!p.partner);
+if(free.length>1&&Math.random()<.15){const a=pick(free),b=pick(free.filter(p=>p!=a));a.partner=b.n;b.partner=a.n;for(const p of[a,b])remember(p,'Made a household together.');S.log.push(`Day ${S.day|0}: ${a.n} and ${b.n} made a household`)}
+const pairs=S.npcs.filter(p=>p.partner);if(pairs.length&&S.food>30&&S.kids.length<count('hut')*2&&Math.random()<.12){const p=pick(pairs),n=pick(['Ada','Bede','Cole','Dena','Elin','Finn','Greta','Hugo']);S.kids.push({n,par:p.n});remember(p,n+' was born.');S.log.push(`Day ${S.day|0}: ${n} was born to ${p.n} and ${p.partner}`)}
+function economy(){S.coin??=100;S.tax??=20;const L=S.ledger;show(`<h2>Economy</h2><p>Treasury: ${S.coin|0} coin. Food price: ${price()} coin. Each settler earns 2 coin a day.</p><p>${L?`Yesterday: wages ${L.wages} out, taxes ${L.tax.toFixed(1)} and food sales ${L.food} in.`:'No full day of trading yet.'}</p><label>Tax on wages: <b id="tv">${S.tax}</b>%<input id="tax" type="range" min="0" max="60" value="${S.tax}"></label><h3>Passing trader</h3><p><button data-t="wood">Sell 10 wood for 8</button> <button data-t="stone">Sell 10 stone for 12</button> <button data-t="food">Buy 10 food for 15</button></p><h3>Household purses</h3><p>${S.npcs.map(p=>`${p.n}: ${(p.purse||0).toFixed(1)}`).join('<br>')}</p>`);
+$('#tax').oninput=e=>{S.tax=+e.target.value;$('#tv').textContent=S.tax;save()};
+sheet.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{const t=b.dataset.t;if(t=='food'){if(S.coin>=15){S.coin-=15;S.food+=10}}else if(S[t]>=10){S[t]-=10;S.coin+=t=='wood'?8:12}save();economy()})}
+let ai=null;if(window.claude&&claude.use)claude.use('sample').then(x=>ai=x).catch(()=>{});
+const RES=['wood','stone','food','mud'],num=(v,d,m)=>Math.max(0,Math.min(m,Math.round(+v)||d));
+function basic(v){const t=v.toLowerCase();let res=RES.filter(r=>({wood:/wood|timber|log|tree/,stone:/stone|rock/,food:/food|hunt|fish|berr/,mud:/mud|clay|dirt/}[r]).test(t));if(/material|resource|suppl/.test(t))res=['wood','stone','mud'];
+if(res.length&&/gather|collect|cut|chop|get|bring|find|fetch|hunt|fish/.test(t)&&!/build|construct/.test(t))return{reply:'We will gather it.',tasks:res.map(r=>({kind:'gather',res:r,amount:+(t.match(/\d+/)||[30])[0],place:/fire/.test(t)?'campfire':''}))};
+const o=parse(v);return o.state=='Returned'?{reply:o.note,tasks:[]}:{reply:'At once.',tasks:[{kind:'build',type:o.type,qty:o.qty}]}}
+function apply(tasks,text,by){S.custom=S.custom||{};const add=o=>S.orders.push({text,by,day:S.day,done:0,state:'Received',...o}),have={wood:S.wood,stone:S.stone,mud:S.mud};
+tasks.slice(0,6).forEach((k,i)=>{if(k.kind=='gather'&&RES.includes(k.res))return add({type:'get',res:k.res,need:num(k.amount,30,300)||30,place:k.place});
+let type=k.type,qty=num(k.qty,1,10)||1;if(k.kind=='make'){type='c'+Date.now()+i;COST[type]=S.custom[type]={name:String(k.name||'structure').replace(/[^\w ]/g,'').slice(0,30),shape:String(k.shape||'hut'),place:String(k.place||''),wood:num(k.wood,0,200),stone:num(k.stone,0,200),mud:num(k.mud,0,200),work:num(k.work,10,200)||10};qty=1}else if(!COST[type])return;
+for(const r of['wood','stone','mud']){const n=(COST[type][r]||0)*qty;if(n>have[r])add({type:'get',res:r,need:Math.ceil(n-have[r])});have[r]=Math.max(0,have[r]-n)}
+add({type,qty,need:COST[type].work*qty})})}
+async function command(v,by){let r;if(ai)try{r=await ai.json(`You turn a medieval ruler's spoken or written order into camp tasks. Camp: 12 workers; wood ${S.wood|0}, stone ${S.stone|0}, mud ${S.mud|0}, food ${S.food|0}. Already built: ${S.built.map(b=>b.name||b.t).join(', ')||'nothing'}.
+Reply with JSON only: {"reply":"one short in-character sentence saying honestly what will be done","tasks":[...]}. Task forms: {"kind":"gather","res":"wood|stone|food|mud","amount":30,"place":"campfire|river|"} ; {"kind":"build","type":"fire|hut|farm|well|warehouse|hall","qty":1} ; {"kind":"make","name":"short name","shape":"pile|hut|fence|wall|tower|table|garden|statue","wood":0,"stone":0,"mud":0,"work":10,"place":"campfire|river|"} for any other physical thing. If it needs technology or abilities this early camp lacks, give the closest first step or no tasks, and say so. Order: ${JSON.stringify(v)}`)}catch(e){}
+if(!r||!Array.isArray(r.tasks))r=basic(v);apply(r.tasks,v,by);if(r.tasks.length)S.rush=S.day+.3;save();return String(r.reply||'It will be done.')}
+function spot(place){const n=S.built.length;return place=='river'?{x:-14,z:(n%9)*3-12}:{x:Math.cos(n*1.3)*4,z:Math.sin(n*1.3)*4}}
+function step(d){ // d in days
+const before=Math.floor(S.day);S.day+=d;
+const live=S.orders.filter(o=>o.state=='Waiting for materials'||o.state=='In progress'||o.state=='Received'),hungry=S.food<25;
+let ready=[];
+for(const o of live){if(o.type!='get'&&!o.paid){const c=COST[o.type],w=(c.wood||0)*o.qty,s=(c.stone||0)*o.qty,m=(c.mud||0)*o.qty;
+if(S.wood<w||S.stone<s||(S.mud||0)<m){o.state='Waiting for materials';o.note=`Needs ${w} wood, ${s} stone and ${m} mud.`;continue}
+S.wood-=w;S.stone-=s;S.mud=(S.mud||0)-m;o.paid=1;o.note=''}o.state='In progress';ready.push(o)}
+S.npcs.forEach((p,i)=>{const o=ready.length&&!(hungry&&i%2)?ready[i%ready.length]:0;p.job=o?o.type=='get'?'gathering '+o.res:'building a '+(COST[o.type].name||o.type):'foraging';if(army().includes(p.n)){p.job='training';p.drill=(p.drill||0)+d;return}
+const good=(o&&o.type!='get'?p.skill=='building':p.skill!='building')?1.4:1,out=d*good*(.6+p.mood/200)*(1+(p.xp||0)/100)*(knows('Stone tools')?1.25:1);
+if(!o){S.food+=out*1.5;S.wood+=out*.2}else if(o.type=='get'){S[o.res]+=out*2;o.done+=out*2}else{o.done+=out;while(o.made<o.qty||!o.made){const m=o.made||0;if(m>=o.qty||o.done<(m+1)*COST[o.type].work)break;o.made=m+1;const j=S.built.length,a=j*1.9,r=13+j*.7;S.built.push({t:o.type,x:Math.max(-12,Math.cos(a)*r),z:Math.sin(a)*r});if(o.type=='fire'){const f=S.built[S.built.length-1];f.x=f.z=0}const c=COST[o.type];if(c.shape){const f=S.built[S.built.length-1];Object.assign(f,{shape:c.shape,name:c.name},c.place?spot(c.place):{})}}}
+const target=40+(S.food>0?25:-30)+(count('well')?10:-5)+(knows('Herbalism')?10:0)+(count('hut')*4>i?20:0);p.mood+=(target-p.mood)*Math.min(1,d/4)});
+S.food=Math.max(0,S.food-13*d+count('farm')*8*d*[.7,1,2,0][season()]*(knows('Ploughing')?1.5:1)-(S.kids||[]).length*.5*d);
+for(const o of ready)if(o.done>=o.need&&(o.type=='get'||o.made>=o.qty)){o.state='Completed';o.end=Math.floor(S.day);if(o.place)S.built.push({t:'pile',shape:'pile',name:o.res+' pile',res:o.res,...spot(o.place)});S.log.push(`Day ${o.end}: completed “${o.text}”`);S.npcs.forEach(p=>remember(p,'Helped finish the order: '+o.text))}
+if(Math.floor(S.day)>before){newDay();if(S.food<=0)S.log.push(`Day ${before+1}: the camp went hungry`);for(const i in S.auto||{})if(S.auto[i]){const q=brief(+i)[1];if(q)issue(q,S.npcs[i].n)}save()}}
+
+// UI
+const sheet=$('#sheet'),show=h=>{sheet.innerHTML=h+'<p><button id="close">Close</button></p>';sheet.hidden=false;if(document.pointerLockElement)document.exitPointerLock();$('#close').onclick=()=>sheet.hidden=true};
+function desk(){show('<h2>Royal parchment</h2><textarea id="txt" placeholder="Build three huts for our people."></textarea><button id="sign">Sign and submit</button>');
+$('#sign').onclick=()=>{const v=$('#txt').value.trim();if(!v)return;$('#sign').disabled=true;$('#sign').textContent='Your council is reading…';command(v,S.name).then(m=>{archive();sheet.querySelector('h2').insertAdjacentHTML('afterend','<p>'+esc(m)+'</p>')})}}
+function archive(){show('<h2>Royal archive</h2>'+(S.orders.map((o,i)=>`<article>“${esc(o.text)}”<br><small>Signed ${esc(o.by)}, day ${Math.floor(o.day)}. ${o.state}${o.need?`, ${Math.min(100,o.done/o.need*100|0)}%`:''}${o.end?`, finished day ${o.end}`:''}<br>${o.note||''}</small>${/Waiting|progress|Received/.test(o.state)?`<br><button data-c="${i}">Cancel order</button>`:''}</article>`).reverse().join('')||'<p>No orders yet. Press Write order to make one.</p>'));
+sheet.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{S.orders[b.dataset.c].state='Canceled';save();archive()})}
+const OFFICE='Chancellor,Treasurer,Minister of Agriculture,Minister of Construction,Minister of Trade,Minister of Justice,Minister of Foreign Affairs,Minister of Technology,Minister of Defense,Minister of Interior,Minister of Health,Minister of Education'.split(',');
+const active=()=>S.orders.filter(o=>/Waiting|progress|Received/.test(o.state)),busy=k=>active().some(o=>o.type==k||o.res==k);
+function brief(i){const beds=count('hut')*4,mood=S.npcs.reduce((a,p)=>a+p.mood,0)/12|0,want=(k,res,n)=>busy(k)?'':S[res]>=n?'Build a '+k:busy(res)?'':`Gather ${n} ${res}`;
+if(i==0)return[`${active().length} orders are open. Average mood is ${mood} of 100.`];
+if(i==4)return[`Food sells at ${price()} coin. A trader will buy wood and stone; see Economy.`];
+if(i==1)return[`The treasury holds ${(S.coin??100)|0} coin. Stores hold ${S.food|0} food, ${S.wood|0} wood and ${S.stone|0} stone.`,S.wood<20&&!busy('wood')?'Gather 40 wood':''];
+if(i==2)return[`We have ${count('farm')} farms and eat 13 food a day.`,S.food<25&&!busy('food')?'Gather 40 food':count('farm')<2?want('farm','wood',5):''];
+if(i==3)return[`There are beds for ${Math.min(beds,13)} of 13 people.`,beds<13?want('hut','wood',20):''];
+if(i==9)return[mood<50?'People are unhappy. Food and shelter come first.':'The camp is calm.'];
+if(i==10)return[count('well')?'Our well gives clean water.':'We still drink from the river.',count('well')?'':want('well','stone',10)];
+if(i==6)return[realms().map(r=>`${r.n}: relations ${r.rel|0}`).join('. ')+'.'];
+if(i==7)return[S.study?`We are studying ${S.study}.`:'Nothing is being studied. See Research.'];
+if(i==8)return[`We have ${army().length} soldiers, strength ${strength().toFixed(1)}.`];
+return['My office has no work yet. This camp has no courts or school.']}
+function issue(text,by){S.orders.push({...parse(text),by});save()}
+function council(){S.auto=S.auto||{};show('<h2>High Council</h2>'+S.npcs.map((p,i)=>{const[r,q]=brief(i);return`<article><b>${OFFICE[i]}: ${p.n}</b><br>${r}${q?`<br>I propose: ${q.toLowerCase()}. <button data-a="${i}">Sign and approve</button>`:''}${[1,2,3,10].includes(i)?`<br><label><input type="checkbox" style="width:auto" data-d="${i}"${S.auto[i]?' checked':''}> May act without asking me</label>`:''}</article>`}).join(''));
+sheet.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{const q=brief(+b.dataset.a)[1];if(q)issue(q,S.name);council()});
+sheet.querySelectorAll('[data-d]').forEach(b=>b.onchange=()=>{S.auto[b.dataset.d]=b.checked;save()})}
+function talk(p){const worry=S.food<25?'Our food is running low.':count('hut')*4<13?'Too many of us still sleep in the open.':!count('well')?'River water is making people uneasy. We need a well.':!count('farm')?'Foraging won’t feed us forever. We should farm.':'Things are going well.';
+show(`<h2>${p.n}</h2><p>${OFFICE[S.npcs.indexOf(p)]}. ${p.age} years old, ${p.trait}, good at ${p.skill}. Currently ${p.job||'resting'}. Mood ${p.mood|0} of 100.</p><p>Purse: ${(p.purse||0).toFixed(1)} coin. Skill level ${1+((p.xp||0)/5|0)}.<br>Household: ${p.partner?'with '+p.partner:'alone'}.<br>Friends: ${Object.entries(p.bond||{}).filter(e=>e[1]>0).map(e=>e[0]).join(', ')||'none yet'}.<br>Rivals: ${Object.entries(p.bond||{}).filter(e=>e[1]<0).map(e=>e[0]).join(', ')||'none'}.</p><p>${(p.mem||[]).map(esc).join('<br>')||'No strong memories yet.'}</p><p>“${p.trait=='blunt'?'Plainly, then. ':p.trait=='cheerful'?'Good to see you! ':''}${worry}”</p>`)}
+function collide(p,skip){const hit=(x,z,r)=>{const dx=p.x-x,dz=p.z-z,l=Math.hypot(dx,dz);if(l<r&&l>0){p.x=x+dx/l*r;p.z=z+dz/l*r}};
+for(const[x,z,k]of spots)hit(x,z,.45*k+.35);
+for(const b of S.built){if(b.t=='well'||b.t=='fire'){hit(b.x,b.z,b.t=='well'?1.4:1);continue}if(b.t=='farm'||b.shape)continue;const s=1.6*(b.t=='hall'?2.4:b.t=='warehouse'?1.6:1)+.3,dx=p.x-b.x,dz=p.z-b.z;if(Math.abs(dx)<s&&Math.abs(dz)<s){if(Math.abs(dx)>Math.abs(dz))p.x=b.x+Math.sign(dx)*s;else p.z=b.z+Math.sign(dz)*s}}
+if(!skip)for(const q of S.npcs)hit(q.x,q.z,.7)}
+const realms=()=>S.realms||(S.realms=[{n:'Eastmarch',who:'Queen Rhoswen',rel:0,men:4},{n:'Highfell',who:'Lord Garran',rel:-10,men:5}]),army=()=>S.army||(S.army=[]),knows=k=>(S.known||[]).includes(k);
+const strength=()=>S.npcs.filter(p=>army().includes(p.n)).reduce((a,p)=>a+1+Math.min(2,(p.drill||0)/7),0),TECH={Ploughing:[30,'farms yield half as much again'],'Stone tools':[40,'all work is a quarter faster'],Herbalism:[30,'people are happier and healthier']},note=m=>S.log.push(`Day ${S.day|0}: ${m}`);
+function world(){for(const r of realms()){r.wrote=0;if(Math.random()<.08)r.men++;r.rel+=Math.random()*4-2;if(r.pact)S.coin+=3;
+if(r.rel<-20&&Math.random()<.15){if(strength()>=r.men*(.5+Math.random())){r.men=Math.max(1,r.men-1);note(`our soldiers drove off raiders from ${r.n}`)}else{S.food=Math.max(0,S.food-20);S.coin=Math.max(0,S.coin-15);S.npcs.forEach(p=>{p.mood=Math.max(0,p.mood-8);remember(p,'Raiders from '+r.n+' robbed us.')});note(`raiders from ${r.n} took food and coin`)}}
+S.coin=Math.max(0,S.coin-army().length);
+if(S.study&&S.coin>=2){S.coin-=2;S.points=(S.points||0)+2;if(S.points>=TECH[S.study][0]){(S.known=S.known||[]).push(S.study);note('our people mastered '+S.study);S.study='';S.points=0}}}
+function answer(r,v){const t=v.toLowerCase();if(r.wrote)return'Our envoy is still on the road. Write again tomorrow.';let m;
+if(/\bnot\b|n't/.test(t))return'Their meaning was unclear to them. State plainly what you offer or demand.';
+if(/war|threat|tribute|surrender|attack/.test(t)){r.rel-=30;r.pact=0;m='You will regret those words.'}else if(/trade/.test(t)){if(r.rel>=10){r.pact=1;m='Agreed. Our merchants will come, to your profit of 3 coin a day.'}else{r.rel+=2;m='We do not yet trust you enough to trade.'}}else if(/gift|food|grain/.test(t)){if(S.food<20)return'You have not the 20 food to send.';S.food-=20;r.rel+=15;m='Your gift of food is welcome.'}else if(/peace|friend|greet|alliance|ally/.test(t)){r.rel+=6;m='We receive your greeting warmly.'}else return'They did not understand. Write of trade, peace, a gift of food, or war.';r.wrote=1;note(`letter to ${r.n}: “${v}”`);save();return m}
+function diplomacy(msg=''){show('<h2>Neighboring realms</h2>'+realms().map((r,i)=>`<article><b>${r.n}</b>, ruled by ${r.who}. About ${r.men} soldiers. Relations ${r.rel|0}${r.pact?', trading':''}.<textarea id="l${i}" placeholder="We send a gift of food in friendship."></textarea><button data-l="${i}">Sign and send</button></article>`).join('')+`<p>${esc(msg)}</p>`);
+sheet.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{const i=b.dataset.l,v=$('#l'+i).value.trim();if(v){const r=realms()[i];diplomacy(r.who+': '+answer(r,v))}})}
+function barracks(){show(`<h2>Army</h2><p>Strength ${strength().toFixed(1)}. Each soldier costs 1 extra coin a day, trains instead of working and grows stronger.</p>`+S.npcs.map((p,i)=>`<p>${p.n} <button data-r="${i}">${army().includes(p.n)?'Dismiss':'Recruit'}</button></p>`).join(''));
+sheet.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{const n=S.npcs[b.dataset.r].n;S.army=army().includes(n)?S.army.filter(x=>x!=n):[...S.army,n];save();barracks()})}
+function study(){show('<h2>Research</h2><p>Study costs 2 coin a day.</p>'+Object.entries(TECH).map(([k,[c,d]])=>`<p><b>${k}</b>: ${d}. ${knows(k)?'Mastered.':S.study==k?`Studying, ${S.points|0} of ${c}.`:`<button data-k2="${k}">Study</button>`}</p>`).join(''));
+sheet.querySelectorAll('[data-k2]').forEach(b=>b.onclick=()=>{S.study=b.dataset.k2;S.points=0;save();study()})}
+function voice(p){$('#close').insertAdjacentHTML('beforebegin','<h3>Give an order aloud</h3><input id="said" placeholder="Build a campfire"><button id="mic">Speak</button> <button id="give">Give order</button><p id="reply"></p>');
+const say=m=>$('#reply').textContent=m,SR=window.SpeechRecognition||window.webkitSpeechRecognition,off='The microphone is not available here. Type it, or use your keyboard’s dictation key.';
+$('#mic').onclick=()=>{if(!SR)return say(off);try{const r=new SR();r.lang='en-US';r.onresult=e=>{$('#said').value=e.results[0][0].transcript;$('#give').click()};r.onerror=()=>say(off);r.start();say('Listening…')}catch(e){say(off)}};
+$('#give').onclick=()=>{const v=$('#said').value.trim();if(!v)return;say(p.n+' is thinking…');command(v,S.name).then(m=>{say(p.n+': '+m);try{speechSynthesis.speak(new SpeechSynthesisUtterance(m))}catch(e){}})}}
+addEventListener('keydown',e=>{if(e.key!='Escape'||!S)return;for(const k in keys)keys[k]=0;if(!sheet.hidden){sheet.hidden=true;return}
+show('<h2>Paused</h2><button id="sv">Save game</button> <button id="quit">Save and exit to title</button><p id="svd"></p>');$('#close').textContent='Resume';
+$('#sv').onclick=()=>{save();$('#svd').textContent='Game saved.'};$('#quit').onclick=()=>{save();location.reload()}});
+R.domElement.addEventListener('click',()=>{if(S&&sheet.hidden&&matchMedia('(pointer:fine)').matches)try{const q=R.domElement.requestPointerLock();if(q)q.catch(()=>{})}catch(e){}});
+document.addEventListener('pointerlockchange',()=>{if(!document.pointerLockElement&&S&&sheet.hidden)dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))});
+function start(){show(`<h2>The river camp</h2><p>Thirteen people and untouched land. Move with WASD or the arrows, move the mouse or drag to look around, click the game to hold the mouse, press T or E near someone to talk or give a spoken order.</p><input id="nm" maxlength="20" placeholder="Your name"><select id="sx"><option>Male</option><option>Female</option></select><button id="go">Found the settlement</button>${saved?' <button id="load">Continue saved game</button>':''}`);
+$('#close').hidden=true;
+$('#go').onclick=()=>begin({...fresh(),name:$('#nm').value.trim()||'Ruler',sex:$('#sx').value});if(saved)$('#load').onclick=()=>begin(saved)}
+function begin(s){S=s;S.mud=S.mud||0;Object.assign(COST,S.custom||{});me=person(S.sex=='Female'?0x6b2f6b:0x2f3f8c);cone(.25,.25,0xe0b83a,0,1.9,0,me,5);me.visible=false;folk=S.npcs.map((p,i)=>person([0x8a5a3a,0x4f6a45,0x9a7b4f,0x6a6a72][i%4]));sheet.hidden=true;save()}
+const keys={};let yaw=0,pitch=.08,drag=null,near=null,last=0,ui=0;
+onkeydown=e=>{if(/INPUT|TEXT|SELECT/.test(e.target.tagName))return;const k=e.key.toLowerCase();keys[k]=1;if(k=='e'&&near&&sheet.hidden){e.preventDefault();near()}if(k=='t'&&S&&sheet.hidden){e.preventDefault();const far=q=>Math.hypot(q.x-me.position.x,q.z-me.position.z),p=S.npcs.reduce((a,q)=>far(q)<far(a)?q:a);if(far(p)<6){talk(p);voice(p)}else show('<p>No one is close enough. Walk up to someone and press T.</p>')}};
+onkeyup=e=>{const k=e.key.toLowerCase();keys[k]=0};
+onblur=()=>{for(const k in keys)keys[k]=0};
+document.querySelectorAll('[data-k]').forEach(b=>{b.onpointerdown=()=>keys[b.dataset.k]=1;b.onpointerup=b.onpointerleave=b.onpointercancel=()=>keys[b.dataset.k]=0});
+const tilt=v=>pitch=Math.max(-1.2,Math.min(1.2,v));
+R.domElement.onpointerdown=e=>drag=[e.clientX,e.clientY];onpointerup=onpointercancel=()=>drag=null;onpointermove=e=>{if(document.pointerLockElement){yaw-=e.movementX*.003;tilt(pitch+e.movementY*.003)}else if(e.pointerType=='mouse'){if(e.target==R.domElement&&sheet.hidden){yaw=(.5-e.clientX/innerWidth)*6.283;tilt((e.clientY/innerHeight-.5)*2.4)}}else if(drag){yaw-=(e.clientX-drag[0])*.006;tilt(pitch+(e.clientY-drag[1])*.005);drag=[e.clientX,e.clientY]}};
+onresize=()=>{C.aspect=innerWidth/innerHeight;C.updateProjectionMatrix();R.setSize(innerWidth,innerHeight)};
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>speed=+b.dataset.s);
+$('#wbtn').onclick=()=>S&&desk();$('#open').onclick=()=>S&&archive();$('#cbtn').onclick=()=>S&&council();$('#ebtn').onclick=()=>S&&economy();$('#rbtn').onclick=()=>S&&diplomacy();$('#abtn').onclick=()=>S&&barracks();$('#sbtn').onclick=()=>S&&study();$('#act').onclick=()=>near&&near();
+$('#skip').onclick=()=>{if(!S)return;const a={...S},n=S.log.length,b=S.built.length;for(let i=0;i<28;i++)step(.25);save();show(`<h2>Seven days later</h2><p>Food ${a.food|0} to ${S.food|0}, wood ${a.wood|0} to ${S.wood|0}, stone ${a.stone|0} to ${S.stone|0}. New structures: ${S.built.length-b}.</p>`+S.log.slice(n).map(l=>`<p>${esc(l)}</p>`).join(''))};
+function loop(t){requestAnimationFrame(loop);const dt=Math.min(.05,(t-last)/1000);last=t;
+if(S){const open=!sheet.hidden;if(!open&&speed)step(dt*speed/240);
+while(shown<S.built.length)addBuilding(S.built[shown++]);
+const f=!!keys.w-!!keys.s,r=!!keys.d-!!keys.a;if(!open&&(f||r)){const p=me.position,s=7*dt/Math.hypot(f,r);p.x+=(-Math.sin(yaw)*f+Math.cos(yaw)*r)*s;p.z+=(-Math.cos(yaw)*f-Math.sin(yaw)*r)*s;p.x=Math.max(-17,Math.min(70,p.x));p.z=Math.max(-70,Math.min(70,p.z));me.rotation.y=yaw;collide(p)}
+const night=(S.day%1)*24>15;ambience(t);scenery(t);walk(me,t);(S.kids||[]).forEach((k,i)=>{const par=folk[S.npcs.findIndex(p=>p.n==k.par)];if(!kidM[i]){kidM[i]=person(0xc08a4a);kidM[i].scale.setScalar(.55)}kidM[i].position.set(par.position.x+1,0,par.position.z+(i%3)*.6);walk(kidM[i],t)});
+near=null;let best=2.5;
+S.npcs.forEach((p,i)=>{live(p,i,folk[i],dt,t,open);const d=Math.hypot(p.x-me.position.x,p.z-me.position.z);if(d<best){best=d;near=()=>{talk(p);voice(p)};$('#act').textContent='Talk to '+p.n}});
+$('#act').hidden=!near||open;
+if(t-ui>300){ui=t;$('#stat').textContent=`${SEASONS[season()]}, day ${S.day|0}. Food ${S.food|0}, wood ${S.wood|0}, stone ${S.stone|0}, mud ${S.mud|0}, coin ${(S.coin??100)|0}, huts ${count('hut')}`}
+if(!open){yaw+=(!!keys.arrowleft-!!keys.arrowright)*dt*1.8;tilt(pitch+(!!keys.arrowdown-!!keys.arrowup)*dt*1.2)}const eye=me.position;C.position.set(eye.x,1.68,eye.z);C.lookAt(eye.x-Math.sin(yaw)*Math.cos(pitch),1.68-Math.sin(pitch),eye.z-Math.cos(yaw)*Math.cos(pitch))}
+else{C.position.set(12,9,16);C.lookAt(0,0,0)}
+R.render(W,C)}
+start();requestAnimationFrame(loop);
+</script></body></html>
